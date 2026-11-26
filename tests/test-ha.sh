@@ -1478,6 +1478,35 @@ assert_contains "it is logged instead" "$(_gw_probe 1)" "event=gateway_unreachab
 assert_contains "and shown as an outage" "$(_gw_probe 1)" "STATUS: DNS-only - LAN outage"
 assert_not_contains "nothing is sent" "$(_gw_probe 1)" "NOTIFIED"
 assert_contains "a normal cycle still reports holding" "$(_gw_probe 0)" "STATUS: DNS-only - holding VIP"
+# sounds2k, Discourse 86667 #240: vip_claim with no vip_remove and no vip_add,
+# and a "DNS VIP ACQUIRED" each time. The cycle saw the VIP missing, add_vip
+# found it present and changed nothing, and the claim was announced anyway.
+# Shipped cycle and shipped add_vip; $1 = what add_vip's own check finds.
+_claim_probe() {
+    P_PRESENT="$1" bash -c '
+        VIP=10.0.0.9; IFACE=eth0; VIP_ENABLED=true; HA_ENABLED=true
+        GATEWAY=10.0.0.1; MY_IDX=0; NODES=(10.0.0.2 10.0.0.3); LOCAL_IP=10.0.0.2
+        ROLE=PRIMARY; DEACTIVATE_AFTER=3; ACTIVATE_AFTER=2; HEALTH_TIMEOUT=1
+        activate_count=1; deactivate_count=0; vip_orphan_count=0
+        log_info() { echo "LOG $*"; }; log_warn() { :; }; log_error() { :; }
+        notify() { echo NOTIFIED; }
+        ping() { return 0; }; should_i_hold_vip() { return 0; }
+        ensure_iface() { return 0; }; vip_prefix() { echo 32; }; announce_vip() { :; }
+        build_dns_reason() { echo x; }; write_status() { :; }
+        _n=0; _f="$(mktemp)"; rm -f "$_f"   # ip runs inside $(...): use a file
+        has_vip() { _n=$(( _n + 1 )); (( _n > 1 )) && [[ "$P_PRESENT" == yes || -e "$_f" ]]; }
+        ip() { : > "$_f"; }
+        '"$(extract_fn "$SCRIPT_DIR/../pihole-ha" add_vip)"'
+        '"$(extract_fn "$SCRIPT_DIR/../pihole-ha" dns_only_vip_cycle)"'
+        dns_only_vip_cycle; wait; rm -f "$_f"
+    '
+}
+assert_not_contains "a claim that finds the VIP already there sends nothing" \
+    "$(_claim_probe yes)" "NOTIFIED"
+assert_contains "and logs that it was already there" "$(_claim_probe yes)" "event=vip_already_present"
+assert_contains "a claim that adds the VIP still notifies" "$(_claim_probe no)" "NOTIFIED"
+assert_not_contains "with no failure along the way" "$(_claim_probe no)" "verify_failed"
+assert_contains "and logs the add" "$(_claim_probe no)" "event=vip_add"
 assert_contains "a stranded VIP is kept while the heir's daemon is down" \
     "$(_hold_probe true no)" "its HA daemon is not running"
 assert_not_contains "and is not released"          "$(_hold_probe true no)"  "RELEASED"

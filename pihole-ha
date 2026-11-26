@@ -712,7 +712,14 @@ announce_vip() {
     return 0
 }
 
+# VIP_ADDED says whether the last add_vip actually put the address on the
+# interface, as opposed to finding it already there. Callers that announce a
+# change notify only on the first: a claim that found the VIP in place sent
+# "DNS VIP ACQUIRED" a dozen times a day on a node that never lost it
+# (Discourse 86667 #240 -- vip_claim with no vip_remove and no vip_add).
+VIP_ADDED=false
 add_vip() {
+    VIP_ADDED=false
     [[ "$VIP_ENABLED" != "true" ]] && return 0
     if ! ensure_iface; then
         NOTIFY_TAG=vip_claim_failed notify "<b><font color='#e74c3c'>VIP CLAIM FAILED</font></b> <br> $LOCAL_IP: no network interface" &
@@ -724,6 +731,9 @@ add_vip() {
         # two managers on one address is worth saying out loud rather than
         # quietly counting it as ours.
         local _plen; _plen="$(vip_prefix)"
+        # Asked to add an address that is already there: the caller's own
+        # has_vip said otherwise a moment ago. Say so, with what it looked at.
+        log_info "event=vip_already_present ip=$VIP iface=$IFACE note=\"the caller saw it missing; nothing was changed\""
         if [[ -n "$_plen" && "$_plen" != "32" ]]; then
             log_warn "event=vip_foreign ip=$VIP iface=$IFACE prefix=/$_plen reason=\"this address is already configured with a prefix pihole-ha does not use — something else (keepalived?) is probably managing it; running both on one VIP will fight\""
         fi
@@ -742,6 +752,7 @@ add_vip() {
     fi
     announce_vip &
     log_info "event=vip_add ip=$VIP iface=$IFACE status=ok"
+    VIP_ADDED=true
     return 0
 }
 
@@ -1454,7 +1465,7 @@ dns_only_vip_cycle() {
         if (( activate_count >= ACTIVATE_AFTER )); then
             local reason; reason="$(build_dns_reason)"
             log_info "event=vip_claim mode=dns-only reason=\"$reason\""
-            if add_vip; then
+            if add_vip && [[ "$VIP_ADDED" == "true" ]]; then
                 notify "<b><font color='#2ecc71'>$ROLE DNS VIP ACQUIRED</font></b> <br> <font color='#95a5a6'>$LOCAL_IP</font> now holds VIP <b>$VIP</b> <br> <font color='#e74c3c'>$reason</font>" &
             fi
             activate_count=0
@@ -1485,7 +1496,7 @@ dns_only_vip_cycle() {
                 if (( vip_orphan_count >= VIP_ORPHAN_AFTER )); then
                     log_warn "event=vip_orphaned ip=$VIP checks=$vip_orphan_count reason=\"a higher-priority node answers DNS but nothing answers for the VIP — claiming it so the address is served\""
                     vip_claimed_stranded=true
-                    add_vip && notify "<b><font color='#f39c12'>$ROLE CLAIMED STRANDED VIP</font></b> <br> <font color='#95a5a6'>$LOCAL_IP</font> took <b>$VIP</b>: nobody was answering for it" &
+                    add_vip && [[ "$VIP_ADDED" == "true" ]] && notify "<b><font color='#f39c12'>$ROLE CLAIMED STRANDED VIP</font></b> <br> <font color='#95a5a6'>$LOCAL_IP</font> took <b>$VIP</b>: nobody was answering for it" &
                     vip_orphan_count=0
                     write_status "DNS-only - holding VIP $VIP (claimed, nobody held it)"
                     return
