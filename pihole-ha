@@ -1427,10 +1427,18 @@ dns_only_vip_cycle() {
         write_status "DNS-only - HA disabled"
         return
     fi
-    # LAN outage: don't hold a VIP we can't serve on.
+    # Gateway not answering: pause, as the DHCP loop does -- change nothing.
+    #
+    # This used to drop the VIP on a single missed ping. Routers drop ICMP
+    # under load, so the primary released the address, re-added it a cycle or
+    # two later, and sent "DNS VIP ACQUIRED" each time -- several a day, with
+    # DNS on the VIP dark in between (Discourse 86667 #234). Releasing gains
+    # nothing on a real outage either: a node cut off from the LAN cannot be
+    # reached at the address anyway, and with only the router down the clients
+    # on the LAN can still use it.
     if ! ping -c1 -W"$HEALTH_TIMEOUT" "$GATEWAY" >/dev/null 2>&1; then
+        log_warn "event=gateway_unreachable gateway=$GATEWAY mode=dns-only action=\"VIP left as it is\""
         activate_count=0; deactivate_count=0
-        has_vip && remove_vip
         write_status "DNS-only - LAN outage - gateway unreachable" "false"
         return
     fi

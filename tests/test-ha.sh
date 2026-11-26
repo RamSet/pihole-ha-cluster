@@ -1452,6 +1452,32 @@ _hold_probe() {   # $1 = claimed-stranded?, $2 = heir's daemon alive?
         dns_only_vip_cycle
     '
 }
+# sounds2k, Discourse 86667 #234: "PRIMARY DNS VIP ACQUIRED" several times a
+# day. One missed gateway ping released the VIP; the next cycles took it back
+# and notified. Run the shipped cycle: primary, holding the VIP, ping lost.
+_gw_probe() {   # $1 = ping result (0 ok, 1 lost)
+    P_PING="$1" bash -c '
+        VIP=10.0.0.9; IFACE=eth0; VIP_ENABLED=true; HA_ENABLED=true
+        GATEWAY=10.0.0.1; MY_IDX=0; NODES=(10.0.0.2 10.0.0.3); LOCAL_IP=10.0.0.2
+        ROLE=PRIMARY; DEACTIVATE_AFTER=3; ACTIVATE_AFTER=2; HEALTH_TIMEOUT=1
+        activate_count=0; deactivate_count=0; vip_orphan_count=0
+        log_info() { :; }; log_warn() { echo "WARN $*"; }; notify() { echo NOTIFIED; }
+        ping() { return "$P_PING"; }
+        should_i_hold_vip() { return 0; }
+        has_vip() { [[ ! -e /nonexistent-released ]]; }
+        remove_vip() { echo RELEASED; }
+        add_vip() { echo ADDED; }
+        build_dns_reason() { echo x; }
+        write_status() { echo "STATUS: $1"; }
+        '"$(extract_fn "$SCRIPT_DIR/../pihole-ha" dns_only_vip_cycle)"'
+        dns_only_vip_cycle
+    '
+}
+assert_not_contains "a lost gateway ping does not release the VIP" "$(_gw_probe 1)" "RELEASED"
+assert_contains "it is logged instead" "$(_gw_probe 1)" "event=gateway_unreachable"
+assert_contains "and shown as an outage" "$(_gw_probe 1)" "STATUS: DNS-only - LAN outage"
+assert_not_contains "nothing is sent" "$(_gw_probe 1)" "NOTIFIED"
+assert_contains "a normal cycle still reports holding" "$(_gw_probe 0)" "STATUS: DNS-only - holding VIP"
 assert_contains "a stranded VIP is kept while the heir's daemon is down" \
     "$(_hold_probe true no)" "its HA daemon is not running"
 assert_not_contains "and is not released"          "$(_hold_probe true no)"  "RELEASED"
