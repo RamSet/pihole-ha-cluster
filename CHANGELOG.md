@@ -2,6 +2,9 @@
 
 All notable changes to pihole-ha, newest first. Versions are the `vMAJOR.MINOR.PATCH` release tags in git; the current one drives the "update available" badge in the HA panel.
 
+## v3.19.49 — 2026-11-26
+- Keep the DNS-only VIP when one gateway ping is lost
+
 ## v3.19.48 — 2026-11-19
 - Stop reading dig's timeout text as a resolved address
 
