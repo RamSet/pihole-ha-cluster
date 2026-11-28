@@ -69,7 +69,7 @@ LAST_HASH_FILE="$SYNC_DIR/last-pull-hash"
 # two overlapping runs left "...applied\nd" behind -- the tail of the longer
 # "unchanged" line -- and that newline made the panel's JSON unreadable.
 _record_pull() {
-    local _t="/etc/pihole-ha/.sync-last-pull.$$"
+    local _t="/etc/pihole-ha/.sync-last-pull.$BASHPID"
     printf '%s %s\n' "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" "$1" > "$_t" 2>/dev/null \
         && mv -f "$_t" /etc/pihole-ha/sync-last-pull 2>/dev/null || rm -f "$_t" 2>/dev/null || true
 }
