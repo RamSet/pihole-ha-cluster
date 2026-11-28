@@ -125,5 +125,41 @@ if [[ -z "$_real_entrypoint" ]]; then
         _real_entrypoint=start.sh
     fi
 fi
+# Release the VIP whenever this container stops.
+#
+# The sidecar shares this container's PID namespace, so when Pi-hole stops --
+# docker restart, an update, the pihole-unbound restart people do after one --
+# the kernel SIGKILLs the sidecar with it. Its own release on shutdown never
+# runs, and with host networking the address stays on the host's interface,
+# bound to a node whose DNS is down. The standby then takes it as well; two
+# hosts answer ARP for it, and when the primary is back it finds the address
+# already there and keeps it without a word (Discourse 86667 #245, reproduced:
+# both nodes held the VIP for 43s). This wrapper is the only process that sees
+# the stop coming, so it hands the address back first, then lets Pi-hole stop.
+_ha_release_vip() {
+    [[ -r "$_ha_conf" && "$(_ha_conf_val VIP_ENABLED)" == "true" ]] || return 0
+    local vip gw iface
+    vip="$(_ha_conf_val VIP)"; gw="$(_ha_conf_val GATEWAY)"
+    [[ -n "$vip" && -n "$gw" ]] || return 0
+    iface="$(ip -o route get "$gw" 2>/dev/null | sed -n 's/.*dev \([^ ]*\).*/\1/p')"
+    [[ -n "$iface" ]] || return 0
+    ip -4 addr show dev "$iface" 2>/dev/null | grep -q "inet $vip/32 " || return 0
+    ip addr del "$vip/32" dev "$iface" 2>/dev/null \
+        && echo "pihole-ha-inject: released VIP $vip from $iface — Pi-hole is stopping, and the pihole-ha sidecar stops with it before it can"
+}
 echo "pihole-ha-inject: handing off to $_real_entrypoint"
-exec "$_real_entrypoint" "$@"
+"$_real_entrypoint" "$@" &
+_ha_child=$!
+_ha_stop() {
+    _ha_release_vip
+    kill -TERM "$_ha_child" 2>/dev/null
+}
+trap _ha_stop TERM INT
+trap _ha_release_vip EXIT
+# wait returns early when a trapped signal arrives; keep waiting until Pi-hole
+# has actually exited, and leave with its status.
+_ha_rc=0
+while kill -0 "$_ha_child" 2>/dev/null; do
+    wait "$_ha_child"; _ha_rc=$?
+done
+exit "$_ha_rc"

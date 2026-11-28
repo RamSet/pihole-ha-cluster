@@ -1961,7 +1961,7 @@ _entrypoint_probe() {   # $1 = PIHOLE_HA_ENTRYPOINT, $2 = "custom" if /custom-en
     P_EP="$1" P_CUSTOM="$2" bash -c '
         PIHOLE_HA_ENTRYPOINT="$P_EP"
         # the real resolution block, lifted from the script
-        '"$(sed -n '/^_real_entrypoint=/,/^exec "\$_real_entrypoint"/p' "$SCRIPT_DIR/../docker/pihole-ha-inject-docker.sh" | sed 's/^exec /echo EXEC /; s/\[\[ -x \/custom-entrypoint.sh \]\]/[[ "$P_CUSTOM" == custom ]]/')"'
+        '"$(sed -n '/^_real_entrypoint=/,/^"\$_real_entrypoint" "\$@" &$/p' "$SCRIPT_DIR/../docker/pihole-ha-inject-docker.sh" | sed 's/^"\$_real_entrypoint" "\$@" &$/echo EXEC "$_real_entrypoint"/; s/\[\[ -x \/custom-entrypoint.sh \]\]/[[ "$P_CUSTOM" == custom ]]/')"'
     ' 2>/dev/null | tail -1
 }
 assert_contains "a combined image hands off to its own entrypoint" \
@@ -3817,7 +3817,7 @@ assert_contains "so is a cluster with HA switched off" "$_hoff" "left:FTLCONF_dh
 assert_contains "quoted values in nodes.conf are read" \
     "$(_run_wrap 'HA_ENABLED="true"\nDHCP_HA="true"\n')" "ignoring FTLCONF_dhcp_active"
 assert_true "it runs before FTL is started" \
-    [ "$(grep -n '^_ha_conf=' "$_wrap" | cut -d: -f1)" -lt "$(grep -n '^exec "\$_real_entrypoint"' "$_wrap" | cut -d: -f1)" ]
+    [ "$(grep -n '^_ha_conf=' "$_wrap" | cut -d: -f1)" -lt "$(grep -n '^"\$_real_entrypoint" "\$@" &$' "$_wrap" | cut -d: -f1)" ]
 # Package and LXC installs can read the running server's environment directly.
 _ef="$(sed -n '/^platform_dhcp_env_forced()/,/^}/p' "$SCRIPT_DIR/../pihole-ha-platform")"
 assert_contains "the running server's environment is what is read" "$_ef" '/proc/$pid/environ'
@@ -4205,6 +4205,38 @@ assert_contains "some other reply is never read as 'no password'" \
     "$(_pa_auth http://localhost:80 '<html>"moved"</html>')" "rc=2"
 assert_contains "and the refusal names what was tried" \
     "$(_pa_auth http://nowhere:1 x)" "http://localhost:80 (curl rc=7), https://localhost:443 (curl rc=7), http://127.0.0.1:80 (curl rc=7)"
+
+echo; echo "=== The VIP is released when the Pi-hole container stops ==="
+
+# sounds2k, Discourse 86667 #245: restarting the Pi-hole container SIGKILLs the
+# sidecar (shared PID namespace), so the VIP stayed bound to a node whose DNS
+# was down; the standby took it as well. Measured on a replica: 43s with both
+# nodes holding it before, none after. Shipped function, stubbed ip.
+_wr="$SCRIPT_DIR/../docker/pihole-ha-inject-docker.sh"
+_rv_probe() {   # $1 = what "ip addr show" prints for the interface
+    local d; d="$(mktemp -d)"
+    printf 'VIP=10.0.0.9\nVIP_ENABLED=%s\nGATEWAY=10.0.0.1\n' "${2:-true}" > "$d/nodes.conf"
+    ( _ha_conf="$d/nodes.conf"
+      eval "$(sed -n '/^_ha_conf_val()/p' "$_wr")"
+      eval "$(sed -n '/^_ha_release_vip() {$/,/^}$/p' "$_wr")"
+      P_SHOW="$1"
+      ip() { case "$*" in "-o route get"*) echo "10.0.0.1 dev eth7 src 10.0.0.2" ;;
+                          "-4 addr show"*) printf '%s\n' "$P_SHOW" ;;
+                          "addr del"*) echo "DEL $*" ;; esac; }
+      _ha_release_vip )
+    rm -rf "$d"
+}
+assert_contains "a held VIP is deleted from the gateway's interface" \
+    "$(_rv_probe '    inet 10.0.0.9/32 scope global eth7')" "DEL addr del 10.0.0.9/32 dev eth7"
+assert_not_contains "an address it does not hold is left alone" \
+    "$(_rv_probe '    inet 10.0.0.2/24 brd 10.0.0.255 scope global eth7')" "DEL"
+assert_not_contains "the same address with another prefix is not ours to remove" \
+    "$(_rv_probe '    inet 10.0.0.9/24 scope global eth7')" "DEL"
+assert_not_contains "nothing is touched with the VIP switched off" \
+    "$(_rv_probe '    inet 10.0.0.9/32 scope global eth7' false)" "DEL"
+assert_not_contains "Pi-hole is no longer exec'd, so the wrapper sees the stop" \
+    "$(grep -v '^ *#' "$_wr")" 'exec "$_real_entrypoint"'
+assert_contains "a stop releases the VIP before Pi-hole is told" "$(cat "$_wr")" 'trap _ha_stop TERM INT'
 
 echo; echo "=== Templates compile ==="
 _lp2lua() {
