@@ -183,7 +183,7 @@ ensure_ftl_running() {
 }
 
 declare -i activate_count=0 deactivate_count=0 stable_count=0
-declare -A peer_ping peer_dns peer_api peer_dhcp peer_leases peer_clients peer_auth
+declare -A peer_ping peer_dns peer_api peer_dhcp peer_leases peer_clients peer_auth peer_vip
 declare -A peer_password peer_sid peer_auth_warned peer_auth_next peer_auth_why peer_needs_pass
 declare -A publish_fail
 _auth_conf_mtime=""   # detects a SAVE even when the value is unchanged
@@ -957,9 +957,24 @@ check_peer() {
     if ping -c2 -i0.3 -W"$HEALTH_TIMEOUT" "$ip" >/dev/null 2>&1; then
         peer_ping[$ip]="true"
     else
-        peer_ping[$ip]="false"; peer_dns[$ip]="false"
+        peer_ping[$ip]="false"; peer_dns[$ip]="false"; peer_vip[$ip]="null"
         peer_api[$ip]="false"; peer_dhcp[$ip]="null"; peer_leases[$ip]="null"; peer_clients[$ip]="null"; peer_auth[$ip]="null"
         return
+    fi
+    # Whether a peer holds the VIP is something only that peer knows; ask it.
+    # The panel used to show the VIP only on the node it was opened from, so
+    # from a standby every card read "Standby" -- the holder included
+    # (Discourse 86667 #250). Asked before the DNS check: a node can hold the
+    # VIP while its DNS is down, and that is exactly when it matters.
+    if [[ "$ip" != "$LOCAL_IP" ]]; then
+        local _st
+        _st="$(curl -sf --max-time "${HEALTH_TIMEOUT:-2}" "http://${ip}:8887/api/status" 2>/dev/null)"
+        # Its own "node" object: the only vip_held followed by "},".
+        case "$_st" in
+            *'"vip_held":true},'*)  peer_vip[$ip]="true" ;;
+            *'"vip_held":false},'*) peer_vip[$ip]="false" ;;
+            *)                    peer_vip[$ip]="null" ;;
+        esac
     fi
     if nc -z -w"$HEALTH_TIMEOUT" "$ip" 53 >/dev/null 2>&1; then
         peer_dns[$ip]="true"
@@ -1392,9 +1407,9 @@ write_status() {
             local _why="${peer_auth_why[$ip]:-}"
             _why="${_why//\\/\\\\}"; _why="${_why//\"/\\\"}"
             local _why_json="null"; [[ -n "$_why" ]] && _why_json="\"${_why}\""
-            printf '%s"%s":{"role":"%s","priority":%d,"ping":%s,"dns":%s,"api":%s,"dhcp":%s,"leases":%s,"clients":%s,"auth":%s,"auth_why":%s,"needs_password":%s}' \
+            printf '%s"%s":{"role":"%s","priority":%d,"ping":%s,"dns":%s,"vip_held":%s,"api":%s,"dhcp":%s,"leases":%s,"clients":%s,"auth":%s,"auth_why":%s,"needs_password":%s}' \
                 "$sep" "$ip" "${ROLES[$i]}" "$((i+1))" \
-                "${peer_ping[$ip]:-null}" "${peer_dns[$ip]:-null}" \
+                "${peer_ping[$ip]:-null}" "${peer_dns[$ip]:-null}" "${peer_vip[$ip]:-null}" \
                 "${peer_api[$ip]:-null}" "${peer_dhcp[$ip]:-null}" \
                 "${peer_leases[$ip]:-null}" "${peer_clients[$ip]:-null}" \
                 "${peer_auth[$ip]:-null}" "$_why_json" \

@@ -481,7 +481,10 @@ $(function () {
             }
             prevReach[node.ip] = reachable;
             var vipEnabled = statusData.node.vip_enabled;
-            var vipHeld = isLocal && vipEnabled && statusData.node.vip_held;
+            // Each node knows only its own interface; peers report theirs.
+            var vipHeld = vipEnabled && (isLocal
+                ? statusData.node.vip_held === true
+                : (peer && peer.vip_held === true));
 
             var manualMaster = statusData.dhcp_master && statusData.dhcp_master !== "auto";
             var isDesignatedMaster = manualMaster && statusData.dhcp_master === node.ip;

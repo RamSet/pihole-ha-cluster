@@ -1872,6 +1872,48 @@ assert_contains "the DNS-only branch precedes the DHCP labels" \
     "$(sed -n '/var dnsOnly = statusData.dhcp_ha === false/,/dhcpActive && isDesignatedMaster/p' "$SCRIPT_DIR/../ha.js")" \
     "Serving DNS (VIP)"
 
+
+# ============================================================
+# Every node's panel shows which node holds the VIP
+# ------------------------------------------------------------
+# A node knows only its own interface, and the card used just that: opened on
+# the standby, every card read "Standby" while the primary was serving the VIP
+# (seh2000, Discourse 86667 #250). Each peer now reports its own.
+# $1 = what the peer's /api/status returns. Shipped check_peer.
+_peer_vip_probe() {
+    P_ST="$1" bash -c '
+        LOCAL_IP=10.0.0.3; HEALTH_TIMEOUT=1
+        declare -A peer_ping peer_dns peer_api peer_dhcp peer_leases peer_clients peer_auth peer_vip
+        ping() { return 0; }; nc() { return 1; }
+        curl() { [[ -n "$P_ST" ]] && printf "%s" "$P_ST" || return 7; }
+        '"$(extract_fn "$SCRIPT_DIR/../pihole-ha" check_peer)"'
+        check_peer 10.0.0.2; echo "${peer_vip[10.0.0.2]}"
+    '
+}
+# A standby lists its peers too, so its peers block can say true about the holder.
+_st_holder='{"ha_enabled":true,"node":{"ip":"10.0.0.2","vip_held":true},"peers":{"10.0.0.3":{"dns":true,"vip_held":false,"api":true}}}'
+_st_standby='{"ha_enabled":true,"node":{"ip":"10.0.0.2","vip_held":false},"peers":{"10.0.0.3":{"dns":true,"vip_held":true,"api":true}}}'
+assert_eq "a peer that holds the VIP is recorded as holding it" "true"  "$(_peer_vip_probe "$_st_holder")"
+assert_eq "one that does not is not, whatever it says about others" "false" "$(_peer_vip_probe "$_st_standby")"
+assert_eq "no answer is unknown, not false"                    "null"  "$(_peer_vip_probe "")"
+assert_contains "and the status file carries it per peer" \
+    "$(cat "$SCRIPT_DIR/../pihole-ha")" '"dns":%s,"vip_held":%s,"api":%s'
+# Shipped vipHeld expression from ha.js. $1 isLocal, $2 node.vip_held, $3 peer.vip_held
+_vipheld_expr="$(sed -n '/var vipHeld = /,/;$/p' "$SCRIPT_DIR/../ha.js")"
+_vipheld_probe() {
+    node -e '
+        var isLocal = process.argv[1] === "true", vipEnabled = true;
+        var j = function (v) { return v === "undef" ? undefined : JSON.parse(v); };
+        var statusData = { node: { vip_held: j(process.argv[2]) } };
+        var peer = { vip_held: j(process.argv[3]) };
+        '"$_vipheld_expr"'
+        console.log(vipHeld ? "held" : "not");
+    ' "$1" "$2" "$3"
+}
+assert_eq "the holder shows as holding from the standby's panel" "held" "$(_vipheld_probe false false true)"
+assert_eq "this node still shows its own"                       "held" "$(_vipheld_probe true true false)"
+assert_eq "a peer is not credited with this node's VIP"         "not"  "$(_vipheld_probe false true false)"
+assert_eq "an older peer that does not report it is not guessed" "not" "$(_vipheld_probe false false undef)"
 # ============================================================
 # The HA page renders inside the PI-HOLE container, so it needs what it reads
 # ------------------------------------------------------------
