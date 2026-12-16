@@ -49,8 +49,14 @@ local function get_sid()
     if sid and #sid > 0 then return sid end
     local cookie = h["Cookie"] or h["cookie"]
     if cookie then
-        local c = cookie:match("sid=([^;]+)")
-        if c and #c > 0 then return c end
+        -- The cookie NAMED sid, the first one, as Pi-hole itself reads it. A
+        -- bare match("sid=") also hit "connect.sid=" and the like: cookies are
+        -- per host, not per port, so any other web app on this node's address
+        -- could hand us its session instead, and every write was refused
+        -- (Discourse 86667 #255 -- fine via the VIP, refused via the node IP).
+        for name, val in (";" .. cookie):gmatch(";%s*([^=;]+)=([^;]*)") do
+            if name == "sid" and #val > 0 then return val end
+        end
     end
     local q = get_param("sid")
     if q and #q > 0 then return q end

@@ -4306,6 +4306,32 @@ else
     printf "  SKIP  no Lua compiler here (pihole-FTL, luac or the pihole/pihole image)\n"
 fi
 
+
+echo; echo "=== The panel forwards the session named sid, not any cookie ending in sid ==="
+# sounds2k, Discourse 86667 #255: every write was refused opened via a node's own
+# address and accepted via the VIP. Cookies are per host, not per port, so another
+# web app on that address had left a cookie like connect.sid=, and match("sid=")
+# forwarded that instead. Shipped get_sid(), real Lua. $1 = the Cookie header.
+_lua=()
+if command -v pihole-FTL >/dev/null 2>&1; then _lua=(pihole-FTL lua -)
+elif command -v lua >/dev/null 2>&1; then _lua=(lua -)
+elif command -v docker >/dev/null 2>&1 && docker image inspect pihole/pihole:latest >/dev/null 2>&1; then
+    _lua=(docker run --rm -i --entrypoint pihole-FTL pihole/pihole:latest lua -)
+fi
+_getsid="$(sed -n '/^local function get_sid()/,/^end/p' "$SCRIPT_DIR/../ha-api.lp")"
+_sid_probe() {
+    printf 'mg = { request_info = { http_headers = { Cookie = [==[%s]==] } } }\nlocal function get_param() return nil end\n%s\nprint(get_sid() or "none")\n' \
+        "$1" "$_getsid" | "${_lua[@]}" 2>&1
+}
+if (( ${#_lua[@]} )) && [[ -n "$_getsid" ]]; then
+    assert_eq "another app's connect.sid ahead of it is skipped" "GOOD" "$(_sid_probe 'connect.sid=s%3Aother; sid=GOOD')"
+    assert_eq "so is one after it"                            "GOOD" "$(_sid_probe 'sid=GOOD; connect.sid=x')"
+    assert_eq "and one whose name merely ends in sid"         "GOOD" "$(_sid_probe '_sid=zz; sid=GOOD')"
+    assert_eq "a plain sid cookie still works"                "GOOD" "$(_sid_probe 'sid=GOOD')"
+    assert_eq "no sid cookie at all is none"                  "none" "$(_sid_probe 'connect.sid=x; other=1')"
+else
+    printf "  SKIP  no Lua interpreter here (pihole-FTL, lua or the pihole/pihole image)\n"
+fi
 # ============================================================
 
 all_ok=true
