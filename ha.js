@@ -1386,8 +1386,8 @@ $(function () {
             $("#dhcp-host-picker").html(html);
             refreshPickerHighlight();
         })
-        .fail(function () {
-            $("#dhcp-host-picker").html('<small class="text-muted">Failed to load hosts</small>');
+        .fail(function (xhr, textStatus) {
+            $("#dhcp-host-picker").html('<small class="text-muted">Failed to load hosts: ' + escapeHtml(apiReason(null, xhr, textStatus)) + '</small>');
         });
     }
 
@@ -1520,11 +1520,11 @@ $(function () {
                 $("#dhcp-ignored-hosts").data("dirty", false);
                 pollNotify();
             } else {
-                $res.html('<span style="color:#dd4b39">Save failed</span>');
+                $res.html('<span style="color:#dd4b39">Save failed: ' + escapeHtml(apiReason(data)) + '</span>');
             }
         })
-        .fail(function () {
-            $res.html('<span style="color:#dd4b39">Save failed</span>');
+        .fail(function (xhr, textStatus) {
+            $res.html('<span style="color:#dd4b39">Save failed: ' + escapeHtml(apiReason(null, xhr, textStatus)) + '</span>');
         })
         .always(function () {
             setTimeout(function () { $res.fadeOut(function () { $res.text("").show(); }); }, 3000);
@@ -1550,8 +1550,8 @@ $(function () {
                 $res.html('<span style="color:#dd4b39">' + escapeHtml(refusalText(data, "Failed")) + '</span>');
             }
         })
-        .fail(function () {
-            $res.html('<span style="color:#dd4b39">Failed to send</span>');
+        .fail(function (xhr, textStatus) {
+            $res.html('<span style="color:#dd4b39">Failed to send: ' + escapeHtml(apiReason(null, xhr, textStatus)) + '</span>');
         })
         .always(function () {
             $btn.prop("disabled", false);

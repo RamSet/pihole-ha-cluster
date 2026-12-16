@@ -1914,6 +1914,11 @@ assert_eq "the holder shows as holding from the standby's panel" "held" "$(_viph
 assert_eq "this node still shows its own"                       "held" "$(_vipheld_probe true true false)"
 assert_eq "a peer is not credited with this node's VIP"         "not"  "$(_vipheld_probe false true false)"
 assert_eq "an older peer that does not report it is not guessed" "not" "$(_vipheld_probe false false undef)"
+# sounds2k, Discourse 86667 #253: the Pushover save printed "Save failed" and
+# nothing else, though the server's refusal (and its reason) was in the reply.
+# No failure message may be a fixed string.
+assert_eq "no failure message in the panel is a bare fixed string" "" \
+    "$(grep -nE "dd4b39\">[^<'\"]*ail[^<'\"]*</span>'|text-muted\">[^<'\"]*ail[^<'\"]*</small>'" "$SCRIPT_DIR/../ha.js")"
 # ============================================================
 # The HA page renders inside the PI-HOLE container, so it needs what it reads
 # ------------------------------------------------------------
