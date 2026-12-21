@@ -769,6 +769,15 @@ $(function () {
             tsParts.push("this node publishes (never pulls)");
         }
         if (tsParts.length) { $("#sync-ts").text(tsParts.join(" · ")); }
+        // A refused or failed pull. Without this the only sign was the journal.
+        var syncFailing = !!(syncCfg && syncCfg.enabled && syncCfg.last_error);
+        $("#sync-error").remove();
+        if (syncFailing) {
+            $("#sync-panel .box-body").prepend('<div id="sync-error" class="alert alert-danger" style="padding:8px 12px;margin-bottom:12px">' +
+                '<i class="fa fa-exclamation-triangle"></i> Sync is failing on this node' +
+                (syncCfg.last_error_at ? " (last attempt " + escapeHtml(fmtTime(syncCfg.last_error_at)) + ")" : "") +
+                ": " + escapeHtml(syncCfg.last_error) + '</div>');
+        }
 
         // Cluster entanglement: entangled when sync is on and every peer is
         // reachable; decoherence (link lost) when a peer is unreachable.
@@ -782,6 +791,8 @@ $(function () {
         }
         if (!(syncCfg && syncCfg.enabled)) {
             $ent.hide();
+        } else if (syncFailing) {
+            $ent.attr("class", "label label-danger").text("Sync halted").show();
         } else if (peersOk) {
             $ent.attr("class", "label label-success").text("Cluster entangled").show();
         } else {

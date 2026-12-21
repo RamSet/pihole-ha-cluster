@@ -4170,6 +4170,54 @@ assert_contains "a requested pull waits for the one in progress" \
 assert_not_contains "without the option busybox flock does not have" \
     "$(grep -v '^ *#' "$SCRIPT_DIR/../pihole-ha-sync-pull")" 'flock -w'
 
+
+echo; echo "=== A failing pull shows in the panel, not just the journal ==="
+# GlueGuy, Discourse 86667 #260: a standby refused every manifest (the primary
+# had no cluster.key) while its panel kept the old "Last synced" time and a green
+# "Cluster entangled". Shipped recorder, trap and reader.
+_led="$(mktemp -d)"
+_le_src="$(sed -n '/^_record_pull() {$/,/^trap _record_pull_error EXIT$/p' "$SCRIPT_DIR/../pihole-ha-sync-pull" | sed "s|/etc/pihole-ha/|$_led/|g")"
+_le_run() {   # $1 = body to run after the shipped block
+    ( _log() { :; }; eval "$_le_src"; eval "$1" ) >/dev/null 2>&1
+}
+_le_run 'log_error "event=pull_reject reason=\"peer published a manifest with no signature — update pihole-ha on 10.0.0.5\" from=10.0.0.5"; exit 1'
+assert_true "a rejected pull is recorded" \
+    grep -Eq '^[0-9TZ:-]+ peer published a manifest with no signature — update pihole-ha on 10.0.0.5$' "$_led/sync-last-error"
+assert_true "and is not taken for a sync" test ! -e "$_led/sync-last-pull"
+_le_run '_record_pull unchanged; exit 0'
+assert_true "the next good pull clears it" test ! -e "$_led/sync-last-error"
+_le_run 'exit 1'
+assert_true "an exit with no logged error records nothing" test ! -e "$_led/sync-last-error"
+_le_run 'log_error "event=x reason=\"boom\""; exit 0'
+assert_true "nor does a logged error the run recovered from" test ! -e "$_led/sync-last-error"
+# Reader: a reason with quotes and backslashes must still give valid JSON.
+_le_reader="$(sed -n '/_le=""; \[\[ -r \/etc\/pihole-ha\/sync-last-error/,/^            fi$/p' "$SCRIPT_DIR/../pihole-ha-dash" | sed "s|/etc/pihole-ha/|$_led/|g")"
+printf '%s\n' '2026-12-21T13:00:51Z says "no" \ here' > "$_led/sync-last-error"
+_le_json="$( eval "$_le_reader"; printf '{"last_error_at":"%s","last_error":"%s"}' "$_le_at" "$_le_why" )"
+assert_eq "the panel gets the reason as valid JSON" 'says "no" \ here|2026-12-21T13:00:51Z' \
+    "$(printf '%s' "$_le_json" | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d["last_error"]+"|"+d["last_error_at"])' 2>&1)"
+assert_contains "and the API carries it" "$(cat "$SCRIPT_DIR/../pihole-ha-dash")" '"last_error_at":"%s","last_error":"%s"'
+assert_contains "the badge says so instead of entangled" \
+    "$(sed -n '/} else if (syncFailing) {/,/} else if (peersOk) {/p' "$SCRIPT_DIR/../ha.js")" 'Sync halted'
+rm -rf "$_led"
+# And keying the primary must lead to a signed build on its own. Adding the key
+# changed nothing current_hash looked at, so scheduled builds kept serving the
+# unsigned manifest until an unrelated setting changed. Shipped current_hash.
+_khd="$(mktemp -d)"
+_kh() {
+    ( SYNC_GRAVITY=false SYNC_DHCP=false SYNC_DNS=false SYNC_SETTINGS=false SYNC_UPSTREAMS=false SYNC_NOTIFY=false
+      export_adlists() { echo list; }
+      eval "$(extract_fn "$SCRIPT_DIR/../pihole-ha-platform" platform_sync_hmac)"
+      eval "$(extract_fn "$SCRIPT_DIR/../pihole-ha-sync" current_hash | sed "s|/etc/pihole-ha/|$_khd/|g")"
+      current_hash )
+}
+_kh_none="$(_kh)"
+printf 'a%.0s' $(seq 32) > "$_khd/cluster.key"; _kh_a="$(_kh)"
+printf 'b%.0s' $(seq 32) > "$_khd/cluster.key"; _kh_b="$(_kh)"
+assert_true "adding the key is a change"     test "$_kh_none" != "$_kh_a"
+assert_true "so is replacing it"             test "$_kh_a" != "$_kh_b"
+assert_eq   "the same key is not"            "$_kh_b" "$(_kh)"
+rm -rf "$_khd"
 echo; echo "=== Refusals say why ==="
 
 # G241, Discourse 86667 #219: saving the VIP and the sync interval answered

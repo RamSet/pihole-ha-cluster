@@ -537,9 +537,17 @@ if [[ "${1:-}" == "--handle" ]]; then
             # (a damaged file) is reported as "never", not put into the JSON.
             _lp=""; [[ -r /etc/pihole-ha/sync-last-pull ]] && read -r _lp < /etc/pihole-ha/sync-last-pull
             [[ "$_lp" =~ ^[0-9TZ:-]+\ (applied|unchanged)$ ]] || _lp=""
-            printf '{"enabled":%s,"gravity":%s,"dhcp":%s,"dns":%s,"settings":%s,"primary":"%s","interval":%s,"last_pull":"%s","last_pull_status":"%s"}\n' \
+            # The last pull that FAILED, and why; cleared by the next good one.
+            _le=""; [[ -r /etc/pihole-ha/sync-last-error ]] && read -r _le < /etc/pihole-ha/sync-last-error
+            _le_at="" _le_why=""
+            if [[ "$_le" =~ ^([0-9TZ:-]+)\ (.+)$ ]]; then
+                _le_at="${BASH_REMATCH[1]}"; _le_why="${BASH_REMATCH[2]}"
+                _le_why="${_le_why//\\/\\\\}"; _le_why="${_le_why//\"/\\\"}"
+                _le_why="${_le_why//[$'\t\r']/ }"
+            fi
+            printf '{"enabled":%s,"gravity":%s,"dhcp":%s,"dns":%s,"settings":%s,"primary":"%s","interval":%s,"last_pull":"%s","last_pull_status":"%s","last_error_at":"%s","last_error":"%s"}\n' \
                 "$SYNC_ENABLED" "$SYNC_GRAVITY" "$SYNC_DHCP" "$SYNC_DNS" "$SYNC_SETTINGS" "$SYNC_PRIMARY" "$SYNC_INTERVAL" \
-                "${_lp%% *}" "${_lp##* }"
+                "${_lp%% *}" "${_lp##* }" "$_le_at" "$_le_why"
             ;;
         /api/sync/toggle/enabled*)
             _qs="${path#*\?}"; if ! _check_auth "$_qs"; then _send_401; exit 0; fi
