@@ -173,6 +173,13 @@ current_hash() {
         # alone must not look like a config change, since it is not shipped.
         [[ "$SYNC_NOTIFY" == "true" && -f /etc/pihole-ha/notify.conf ]] && \
             grep -vE '^(PO_USER|PO_TOKEN)=' /etc/pihole-ha/notify.conf 2>/dev/null | md5sum
+        # The signing key counts as a change. Without it, keying the primary (or
+        # replacing its key) changed nothing here, so every scheduled build kept
+        # serving the old unsigned manifest and the standbys kept refusing it
+        # until some unrelated setting moved (Discourse 86667 #260). An HMAC of a
+        # constant identifies the key without putting it in the published hash.
+        [[ -s /etc/pihole-ha/cluster.key ]] && \
+            printf 'pihole-ha key id' | platform_sync_hmac /etc/pihole-ha/cluster.key 2>/dev/null
         # sync.conf always tracked so changes (e.g. SYNC_INTERVAL) propagate
         [[ -f /etc/pihole-ha/sync.conf ]] && md5sum /etc/pihole-ha/sync.conf 2>/dev/null
     } | md5sum | awk '{print $1}'
