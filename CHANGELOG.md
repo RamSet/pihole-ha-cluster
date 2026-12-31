@@ -2,6 +2,10 @@
 
 All notable changes to pihole-ha, newest first. Versions are the `vMAJOR.MINOR.PATCH` release tags in git; the current one drives the "update available" badge in the HA panel.
 
+## v3.19.56 — 2026-12-31
+- Show sync logs in pihole-ha logs pihole-ha logs followed only the daemon and dashboard, so config sync and pull messages never appeared. It now shows every pihole-ha program.
+- Copy the cluster key with your own ssh keys cluster-key runs under sudo, so ssh ran as root and used root's keys and known_hosts, which usually reach no peer. On nodes with password login off every copy failed. It now connects as the user who ran sudo.
+
 ## v3.19.55 — 2026-12-21
 - Sign the next build as soon as the primary gets its key
 - Show a failing config sync in the panel
