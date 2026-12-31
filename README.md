@@ -1,5 +1,7 @@
 # Pi-hole HA
 
+> **Looking for the three-member quorum installer?** Start with the [Debian 13 installation guide](quorum-preview/README.md) and [example inventory](quorum-preview/example.json). The commands below describe the original two-node implementation. Never install both on the same machines.
+
 DHCP high availability and config sync for a Pi-hole cluster. Automatic failover, manual master override, config synchronization, and a web UI in Pi-hole's admin page — all over HTTP with no SSH keys or external dependencies. Runs on bare metal (systemd) or Docker (sidecar container).
 
 > **Unofficial third-party project.** pihole-ha is an independent, community-built add-on. It is **not** affiliated with, endorsed by, or sponsored by the Pi-hole project or Pi-hole LLC. Pi-hole® is a registered trademark of Pi-hole LLC. This project uses Pi-hole's supported interfaces (`pihole-FTL --config`, the admin page) but ships no Pi-hole code and is maintained separately. Use at your own risk.

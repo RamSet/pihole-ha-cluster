@@ -1,26 +1,109 @@
-# Quorum preview 1
+# Pi-hole HA with a quorum witness
 
-Source for review by Pi-hole HA contributors. The fork's root installer still targets the original two-node design. **Do not run these components alongside an existing HA controller.** This preview does not ship a runnable installer, prebuilt FTL or a production update service.
+**Release candidate 1 · Fresh Debian 13 amd64 installations · IPv4**
 
-## What changes
+Two servers share a virtual IP (VIP) for DNS and DHCP. A third machine stores a replica of the lease journal and votes on ownership. Clients use one DNS address. The preferred primary waits for synchronization before taking service back.
 
-Two DNS and DHCP servers share one IPv4 address. An independent third etcd voter stores the lease journal. The preferred primary can return only through a coordinated transfer. Either server needs a majority and current state to serve DHCP. Loss of a majority can interrupt service.
+Use the files in this directory. The top-level installer and Docker stack implement a different design. Never run both controllers together.
 
-* [Owner](owner.py) manages ownership, local fencing and a brief DNS overlap during planned transfers. Only one node should answer DHCP. The journal endpoint uses mutual TLS on loopback.
-* [FTL patch](ftl/lease-commit.patch) connects DHCPv4 acknowledgement to the journal. It targets Pi-hole FTL v6.9.1 at `c7990ff1a8668670d64315e00875e6111fb554fa` and adds a libcurl dependency. Stock FTL alone cannot provide this guarantee.
-* [Monitor](monitor.py) compares the journal on three distinct members at the same etcd revision. Comparing independent latest reads can flag normal lease changes as drift.
-* [Coordinator](coordinator.py) and the shell templates show how staging, private certificates, service startup and dashboard verification fit together. They assume dedicated Debian 13 hosts, systemd, nftables, authenticated etcd, static addresses and trusted management transport. The witness also holds lease data and requires equivalent protection.
+## Before you start
 
-## Read-only review
+* Use three clean Debian 13 amd64 systems with systemd, static addresses, accurate clocks and distinct short hostnames. Put the two DNS nodes on the same broadcast domain, preferably on different physical hosts. Place the witness in an independent failure domain. The witness holds lease data and needs persistent storage.
+* Reserve an unused VIP outside the DHCP pool. The router, VIP, nodes and existing reservations must not overlap the pool. Use a working upstream resolver that does not forward back to this pair. Check that the switch permits VIP movement, gratuitous ARP and DHCP from either server.
+* Restrict TCP 2379 and 2380 to the three members. Allow management SSH only from the coordinator. Allow TCP/UDP 53 and DHCPv4 on the client LAN and TCP 443 from trusted administration clients. Do not expose the dashboard or quorum to the Internet. The owner needs permission to create nftables netdev ingress and egress hooks, assign addresses and send ARP. Do not allow another service to flush its rules.
+* Use a trusted Debian 13 coordinator with Python 3.11+, OpenSSL, Bash, tar, gzip, flock and OpenSSH. Its root account must already have verified, noninteractive SSH aliases to root on the nodes. Check host keys independently. Alternatively, a local Proxmox coordinator can use a numeric `ct` field instead of `ssh` for a local LXC. Both fields together mean SSH to the hypervisor, then attach to its container.
+* Start on an isolated segment. Keep console access, backups and an independent resolver. Do not stage on top of an existing Pi-hole. No automatic import or rollback of an existing deployment is provided.
 
-Run `python3 stable.py` with Python 3.11 or later to compare the preview baseline with public GitHub stable releases for Core, Web and FTL. No token or administrator access is required. A test recommendation is not an approval or an installation. Major changes require manual review.
+## 1. Build once
 
-To check the patch without changing a Linux FTL checkout at the commit above, run `git apply --check /absolute/path/to/quorum-preview/ftl/lease-commit.patch` from that checkout.
+Use an ordinary user on a clean Debian 13 amd64 builder. Allow a few GiB of free space and an executable temporary directory. The builder can also be the coordinator. The following commands start from GitHub.
 
-## Compatibility and limits
+```bash
+sudo apt-get update
+sudo apt-get install -y git curl ca-certificates build-essential cmake pkgconf patch xxd bzip2 python3 openssl libcurl4-openssl-dev nettle-dev libreadline-dev libidn2-dev libunistring-dev libgmp-dev libssl-dev libncurses-dev libzstd-dev zlib1g-dev
+git clone --branch quorum-1.0.0-rc.1 --depth 1 https://github.com/nokevah/pihole-ha-cluster.git
+cd pihole-ha-cluster/quorum-preview
+bash build.sh
+sha256sum pihole-ha.run
+```
 
-The reference stack uses Core 6.7, Web 6.6.2 and patched FTL 6.9.1. For a new release, validate the combined versions in isolation. Verify dashboard authentication and navigation, blocklist refresh and database integrity, dynamic DHCP, forward and reverse records, UDP and TCP DNS, exclusive ownership and three matching replicas. Test rollback after both members have changed. Require a fresh recovery check before a supervised deployment.
+If using the release's standalone source archive, extract it and run `bash build.sh` inside `quorum-preview` instead of cloning. The build verifies all five downloads against [sources.sha256](sources.sha256), applies the [FTL journal patch](ftl/lease-commit.patch), compiles with TLS and packages the dashboard, quorum binaries and Core database schema. It generates the FTL digest guard and an embedded archive checksum. Output hashes may differ between builds. Verify the hash after transferring the installer over a trusted channel. The embedded checksum detects corruption and does not establish publisher identity.
 
-Private infrastructure automation, test harnesses, inventories, signing material, databases and logs are excluded. The launcher is a build template with an archive digest placeholder. The coordinator expects separately supplied dependencies, dashboard assets, etcd tools and a verified patched FTL build. The sample guard pins the reference binary. Rebuilding requires independent validation and a new digest. No generic binary upgrade or migration path is included.
+For an offline builder, run `bash fetch.sh` on a connected machine and copy the whole directory including `downloads/` to the builder. Use `bash build.sh --offline`. No private build service, GitHub token, prebuilt Pi-hole binary or local source checkout is required.
 
-The repository license covers the original integration code. FTL and dnsmasq changes retain their upstream notices and terms in [FTL license](ftl/LICENSE) and [dnsmasq license](ftl/COPYING-v3).
+## 2. Prepare the nodes and inventory
+
+On each target run the following as root. The witness only needs the first two commands.
+
+```bash
+apt-get update
+apt-get install -y python3 openssl iproute2 ca-certificates
+apt-get install -y nftables bind9-dnsutils iputils-arping jq curl libcurl4t64 libreadline8t64 libidn2-0 libunistring5 libgmp10 libnettle8t64 libhogweed6t64
+```
+
+On the coordinator, from the build directory, use a private root-owned directory for deployment. Copy only the installer and the example inventory.
+
+```bash
+sudo install -d -m700 /root/quorum-install
+sudo install -m700 pihole-ha.run /root/quorum-install/
+sudo install -m600 example.json /root/quorum-install/inventory.json
+sudo -i
+cd /root/quorum-install
+editor inventory.json
+```
+
+Replace **every** example address, hostname, SSH alias and interface in [example.json](example.json). Use the exact output of `hostname -s` on each member. The documentation subnet is not a working network. Keep `snapshot` set to `seed`. Check that root can run `ssh -o BatchMode=yes -o StrictHostKeyChecking=yes dns-a hostname -s` with each actual alias. Never commit inventories, generated files, keys or lease data.
+
+## 3. Initialize and stage
+
+```bash
+bash pihole-ha.run check inventory.json
+bash pihole-ha.run init inventory.json
+bash pihole-ha.run stage inventory.json
+```
+
+`check` verifies node identity and prerequisites. `init` creates a local seed directory once, containing an empty lease file, a one-hour lease policy and a database with one test denial, `blocked.ha.test`. It does not contact the nodes. **No public blocking lists are enabled by default.** Add any initial reservations or reviewed policy to the seed before staging. Keep the directory private.
+
+`stage` creates private trust material, issues long-lived certificates, sets up services and starts quorum. DNS and DHCP remain off. Preserve the inventory unchanged. The only allowed addition for activation is the confirmation below. A partial stage requires inspection or restoring the fresh guests. Do not erase state to bypass the identity check.
+
+## 4. Activate and verify
+
+First confirm the old DHCP server is off, the VIP is free and no unexpired client leases can conflict. If replacing an existing DHCP deployment, reconcile all leases and reservations before cutover. An empty seed cannot do that for you. The installer cannot verify external DHCP ownership.
+
+Only after confirming these conditions, create an activation copy and run the following as root.
+
+```bash
+umask 077
+python3 - <<'PY'
+import json
+with open('inventory.json') as f:
+    inventory = json.load(f)
+inventory['activation'] = 'previous-dhcp-fenced'
+with open('activate.json', 'x') as f:
+    json.dump(inventory, f)
+PY
+bash pihole-ha.run activate activate.json
+bash pihole-ha.run verify inventory.json
+```
+
+Expect one active owner and one standby, authenticated dashboard checks and a healthy quorum. Point static clients at the VIP. New DHCP leases advertise it automatically. From a test client query `dig @VIP blocked.ha.test` and expect `0.0.0.0`. Verify a permitted external domain through your actual upstream. Renew a disposable client's lease and check its name and reverse lookup using `dig @VIP name.your-domain` and `dig @VIP -x ADDRESS`.
+
+## Dashboard and operations
+
+Open `https://VIP/admin/ha`, substituting the virtual IP. Each DNS node has a distinct self-signed web certificate. Verify both fingerprints over a trusted management channel. On each DNS node run `sudo openssl x509 -in /var/lib/pihole-ha/web.crt -noout -fingerprint -sha256`. Trust the verified certificates in your client or use a trusted proxy with both certificates pinned. Failover changes the certificate. To retrieve the generated shared password locally on a trusted console, run the following on a DNS node. Do not paste the output into support requests.
+
+```bash
+sudo sed -n 's/^FTLCONF_webserver_api_password=//p' /var/lib/pihole-ha/web.env
+```
+
+* Run `sudo pihole-ha doctor` and `sudo python3 /var/lib/pihole-ha/monitor.py replicas` on either DNS node. The second command compares all three journals at one revision. A missing member prevents full verification even when two voters are serving.
+* Check `sudo journalctl -u pha-owner -u pha-ftl -u pha-quorum --since today` and `sudo bash /var/lib/pihole-ha/audit.sh` for service and certificate issues. The witness runs only the quorum service. Certificates have a roughly 20-year lifetime. Protect the keys and plan replacement before expiry or after suspected compromise.
+* Two voters are required. A hard outage can interrupt DNS during ownership expiry and promotion. If ownership is unclear, isolate conflicting servers and restore quorum before restarting services. Never force two DHCP owners or replace the live journal with an older copy.
+* For a lab failover test, record a client lease, power off the primary and verify the same A and PTR answers on the VIP **before** renewing. Restart the primary, wait for handback and run `verify` and `replicas` again. Avoid this test on a busy LAN.
+* To abandon a cutover, fence both new DNS nodes from the client LAN first. Confirm both have stopped serving, reconcile leases issued since activation, then restore the prior service from verified backups. Keep the three members' storage intact until recovery is confirmed.
+
+## Scope and updates
+
+This candidate provides DHCPv4 lease replication, local DNS continuity, quorum, HTTPS and a read-only HA dashboard. It does not synchronize later dashboard changes, subscriptions or static reservations. Maintain identical configuration on both members. IPv6 DHCP, Docker, non-Linux witnesses, automatic upgrades, unattended node replacement and the private compatibility lab are outside this release. Do not run stock `pihole -up` against the custom FTL.
+
+Run `python3 stable.py` to check upstream release tags. A newer version still requires compatibility validation. The baseline uses Core 6.7 schema, Web 6.6.2, patched FTL 6.9.1, Mbed TLS 4.3.0 and etcd 3.6.18. This distribution supplies integration source and build instructions. Upstream terms apply to fetched components. See [FTL licensing](ftl/LICENSE), [dnsmasq licensing](ftl/COPYING-v3) and the repository license.

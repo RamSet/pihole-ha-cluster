@@ -1,0 +1,30 @@
+{
+  "primary": {
+    "ip": "192.0.2.11",
+    "hostname": "dns-a",
+    "interface": "ens18",
+    "ssh": "dns-a"
+  },
+  "secondary": {
+    "ip": "192.0.2.12",
+    "hostname": "dns-b",
+    "interface": "ens18",
+    "ssh": "dns-b"
+  },
+  "witness": {
+    "ip": "192.0.2.13",
+    "hostname": "voter",
+    "interface": "ens18",
+    "ssh": "voter"
+  },
+  "network": "192.0.2.0/24",
+  "vip": "192.0.2.53",
+  "router": "192.0.2.1",
+  "start": "192.0.2.100",
+  "end": "192.0.2.200",
+  "domain": "home.arpa",
+  "upstreams": [
+    "192.0.2.2"
+  ],
+  "snapshot": "seed"
+}
