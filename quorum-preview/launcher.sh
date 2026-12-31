@@ -2,7 +2,7 @@
 set -euo pipefail
 umask 077
 test "$EUID" = 0
-case ${1:-} in check|stage|activate|verify) ;; *) echo 'Usage: bash pihole-ha.run check|stage|activate|verify inventory.json';exit 2;; esac
+case ${1:-} in init|check|stage|activate|verify) test "$#" = 2 ;; *) echo 'Usage: bash pihole-ha.run init|check|stage|activate|verify inventory.json';exit 2;; esac
 inventory=$(realpath "$2")
 exec 9>/run/lock/pha-coordinator.lock
 flock -n 9

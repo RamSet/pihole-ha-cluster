@@ -2,7 +2,7 @@
 set -eu
 test "$1" = v6.9.1
 test -f "$2" && test ! -L "$2"
-test "$(sha256sum -- "$2"|cut -d' ' -f1)" = 9b42ce34698de2a096ab26f5373a9384f34b894f7c502ffe9b4441f31a341494
+test "$(sha256sum -- "$2"|cut -d' ' -f1)" = BUILD_DIGEST
 "$2" -vv 2>&1 | grep -E 'TLS:[[:space:]]*Yes' >/dev/null
 grep -aFq HA_JOURNAL_URL "$2"
 echo 'Pinned TLS build with journal marker passed'

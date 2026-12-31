@@ -1,0 +1,6 @@
+/downloads/
+/*.run
+/*.json
+!example.json
+/seed/
+/__pycache__/

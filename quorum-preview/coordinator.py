@@ -31,6 +31,18 @@ require(cfg['upstreams'],'Missing upstream')
 base='/var/lib/pihole-ha'
 ack=cfg.pop('activation',None)
 identity=hashlib.sha256(json.dumps(cfg,sort_keys=True).encode()).hexdigest()
+require(len({cfg[r]['hostname'] for r in roles})==3,'Use distinct short hostnames')
+if action=='init':
+ import sqlite3
+ source=P(inv).parent/cfg['snapshot']
+ source.mkdir(mode=0o700,exist_ok=False)
+ with sqlite3.connect(source/'gravity.db') as db:
+  db.executescript(P('gravity.db.sql').read_text())
+  db.execute("insert into domainlist(type,domain) values(1,'blocked.ha.test')")
+ (source/'dhcp.leases').write_text('')
+ (source/'pihole.toml').write_text('[dhcp]\nleaseTime="1h"\n')
+ print('Created a new seed with one test deny entry. No hosts contacted.')
+ sys.exit()
 for r in roles:
  d=cfg[r]
  for key in ('interface','hostname'):require(re.fullmatch(r'[a-zA-Z0-9][a-zA-Z0-9_.-]{0,62}',d[key]),'Invalid node identity')
@@ -46,7 +58,9 @@ for r in roles:
  test -z "$(ss -Hlnt 'sport = :2379 or sport = :2380')"
  """
  if r!='witness':
-  check+='''for f in /etc/pihole /etc/pihole-ha /etc/ftl-ha /var/www/html/admin /usr/local/bin/pihole-ha /etc/systemd/system/pha-ftl.service /etc/systemd/system/pha-monitor.service;do test ! -e "$f";done
+  check+='''for tool in jq curl dig arping nft;do command -v "$tool" >/dev/null;done
+ nft list tables >/dev/null
+ for f in /etc/pihole /etc/pihole-ha /etc/ftl-ha /var/www/html/admin /usr/local/bin/pihole-ha /etc/systemd/system/pha-ftl.service /etc/systemd/system/pha-monitor.service;do test ! -e "$f";done
  if nft list table netdev pihole_ha >/dev/null 2>&1;then exit 1;fi
  if command -v pihole-FTL >/dev/null;then exit 1;fi
  test -z "$(ss -Hlunt 'sport = :67 or sport = :443 or sport = :53'|grep -v '127.0.0.' || true)"
@@ -76,7 +90,7 @@ def install():
   spec.update(role=r,interface=d['interface'],days=days,token=identity,**{k:cfg[k] for k in ('vip','domain','router','start','end','upstreams')})
   P('config.json').write_text(json.dumps(spec))
   files='config.json ca.crt peer.pem etcd etcdctl setup.sh audit.sh'
-  if r!='witness':files+=' deps FTL-tls guard-tls web.tgz ha.lp ha-api.lp ha.js password owner.py monitor.py verify.sh'
+  if r!='witness':files+=' FTL-tls guard-tls web.tgz ha.lp ha-api.lp ha.js password owner.py monitor.py verify.sh'
   with tempfile.TemporaryFile() as tmp:
    with tarfile.open(fileobj=tmp,mode='w') as t:
     for f in files.split():t.add(f)

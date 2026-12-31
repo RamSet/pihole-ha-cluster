@@ -36,7 +36,7 @@ EOF
 systemctl daemon-reload
 if [[ $r == witness ]];then bash audit.sh;exit;fi
 export DEBIAN_FRONTEND=noninteractive
-(umask 022;dpkg -i deps/*.deb) >packages.log 2>&1 || { tail -10 packages.log;exit 1; }
+for tool in jq curl dig arping nft; do command -v "$tool" >/dev/null; done
 test -z "$(dpkg --audit)"
 chmod 700 FTL-tls
 bash guard-tls v6.9.1 ./FTL-tls
@@ -66,7 +66,7 @@ done
 install -g pihole -m640 agent.crt /etc/ftl-ha/ca.pem
 install -g pihole -m640 client.pem web.pem /etc/ftl-ha/
 cp client.crt agent-trust.pem
-echo 3.19.55 >/usr/local/share/pihole-ha/VERSION
+echo quorum-1.0.0-rc.1 >/usr/local/share/pihole-ha/VERSION
 printf 'HA_NODES=%s,%s\nVIP=%s\nVIP_ENABLED=true\nDHCP_HA=true\n' "$(field primary)" "$(field secondary)" "$vip" >/etc/pihole-ha/nodes.conf
 chgrp pihole /etc/pihole-ha/nodes.conf
 chmod 640 /etc/pihole-ha/nodes.conf
