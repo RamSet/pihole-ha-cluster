@@ -141,6 +141,19 @@ fi
 read -r -p "ssh username for the peers [${SUDO_USER:-root}]: " SSH_USER
 SSH_USER="${SSH_USER:-${SUDO_USER:-root}}"
 
+# This runs as root under sudo, but the ssh keys, agent and known_hosts that
+# reach the peers belong to the user who ran sudo. Root's ssh has none of them,
+# so with password login off every peer refused. Run the ssh client as that user.
+SSH_AS="${SUDO_USER:-}"; [[ "$SSH_AS" == root ]] && SSH_AS=""
+_ssh() {
+    if [[ -n "$SSH_AS" ]]; then
+        sudo -u "$SSH_AS" env ${SSH_AUTH_SOCK:+"SSH_AUTH_SOCK=$SSH_AUTH_SOCK"} ssh "$@"
+    else
+        ssh "$@"
+    fi
+}
+printf 'Using the ssh keys of local user %s.\n' "${SSH_AS:-root}"
+
 _failed=()
 for peer in "${PEERS[@]}"; do
     printf '\n--- %s ---\n' "$peer"
@@ -150,20 +163,20 @@ for peer in "${PEERS[@]}"; do
     # tempfile we cannot chmod in time) into the login user's home under umask
     # 077; then a second, TTY-attached call moves it into place as root so sudo
     # can prompt for a password without competing with stdin for the terminal.
-    if ! ssh -o ConnectTimeout=10 "$dest" "umask 077; cat > ~/$REMOTE_TMP" < "$KEY_FILE"; then
+    if ! _ssh -o ConnectTimeout=10 "$dest" "umask 077; cat > ~/$REMOTE_TMP" < "$KEY_FILE"; then
         printf 'FAILED: could not stage the key on %s\n' "$peer"
         _failed+=("$peer"); continue
     fi
 
     # mkdir -p, not `install -d -m 700`: this directory may legitimately be
     # 0750 root:pihole so the DHCP hook can read notify.conf. Do not re-mode it.
-    if ! ssh -t -o ConnectTimeout=10 "$dest" \
+    if ! _ssh -t -o ConnectTimeout=10 "$dest" \
         "sudo mkdir -p '$CONF_DIR' && sudo install -o root -g root -m 600 ~/$REMOTE_TMP '$KEY_FILE' && rm -f ~/$REMOTE_TMP"; then
         printf 'FAILED: could not install the key on %s (left ~/%s there)\n' "$peer" "$REMOTE_TMP"
         _failed+=("$peer"); continue
     fi
 
-    remote_fp="$(ssh -o ConnectTimeout=10 "$dest" "sudo sha256sum < '$KEY_FILE' 2>/dev/null | cut -c1-12" 2>/dev/null)"
+    remote_fp="$(_ssh -o ConnectTimeout=10 "$dest" "sudo sha256sum < '$KEY_FILE' 2>/dev/null | cut -c1-12" 2>/dev/null)"
     if [[ "$remote_fp" == "$KEY_FP" ]]; then
         printf 'OK: %s now holds the same key (fingerprint %s)\n' "$peer" "$remote_fp"
     else

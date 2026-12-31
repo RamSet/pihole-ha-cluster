@@ -158,10 +158,16 @@ cmd_restart() {
 
 cmd_logs() {
     if ! _have_systemd; then echo "No systemd here — use 'docker logs' instead." >&2; exit 1; fi
+    # Match every installed pihole-ha program by its journal tag, not by unit:
+    # sync and sync-pull run from their own timers, and journald often cannot
+    # tie a short-lived logger call to its unit, so -u pihole-ha* misses lines too.
+    # new-dhcp-device is the DHCP hook (installed as new_dhcp_device).
+    local _f _tags=(-t new-dhcp-device)
+    for _f in /usr/local/bin/pihole-ha*; do [[ -x "$_f" ]] && _tags+=(-t "${_f##*/}"); done
     if [[ "${1:-}" == "-f" || "${1:-}" == "follow" ]]; then
-        journalctl -u pihole-ha -u pihole-ha-dash -f
+        journalctl "${_tags[@]}" -f
     else
-        journalctl -u pihole-ha -u pihole-ha-dash -n "${1:-100}" --no-pager
+        journalctl "${_tags[@]}" -n "${1:-100}" --no-pager
     fi
 }
 
@@ -187,7 +193,7 @@ Usage: pihole-ha <command>
   status       Show version, service state, and this node's role/VIP/DHCP
   version      Show installed version and whether an update is available
   restart      Restart the pihole-ha daemon and dashboard
-  logs [-f|N]  Show daemon+dashboard logs (last 100, N lines, or -f to follow)
+  logs [-f|N]  Show all pihole-ha logs (last 100, N lines, or -f to follow)
   debug        Run the diagnostics collector (pihole-ha-debug)
   cluster-key  Create the config-sync signing key and copy it to the other nodes
   uninstall    Remove pihole-ha from this node (keeps Pi-hole)
