@@ -1,0 +1,122 @@
+diff --git a/src/CMakeLists.txt b/src/CMakeLists.txt
+index 502a851..e3d8695 100644
+--- a/src/CMakeLists.txt
++++ b/src/CMakeLists.txt
+@@ -356,6 +356,7 @@ else()
+ endif()
+ 
+ target_link_libraries(pihole-FTL rt Threads::Threads ${LIBHOGWEED} ${LIBGMP} ${LIBNETTLE} ${LIBIDN2} ${LIBUNISTRING})
++target_link_libraries(pihole-FTL curl)
+ 
+ if(LUA_DL STREQUAL "true")
+     find_library(LIBDL dl)
+diff --git a/src/dnsmasq/dhcp.c b/src/dnsmasq/dhcp.c
+index a66820f..9c8cb9d 100644
+--- a/src/dnsmasq/dhcp.c
++++ b/src/dnsmasq/dhcp.c
+@@ -370,10 +370,12 @@ void dhcp_packet(time_t now, int pxe_fd)
+ 	return;
+ 
+       lease_prune(NULL, now); /* lose any expired leases */
++      const unsigned long long prior_ack = daemon->metrics[METRIC_DHCPACK];
+       iov.iov_len = dhcp_reply(parm.current, ifr.ifr_name, iface_index, (size_t)sz, now, unicast_dest,
+ 			       loopback, &is_inform, pxe_fd, iface_addr, recvtime,
+ 			       is_relay_use_source ? dest.sin_addr : mess->giaddr);
+-      lease_update_file(now);
++      if (!lease_update_with_commit(now, !is_inform && prior_ack != daemon->metrics[METRIC_DHCPACK]))
++        iov.iov_len = 0;
+       lease_update_dns(0);
+       
+       if (iov.iov_len == 0)
+diff --git a/src/dnsmasq/dnsmasq.h b/src/dnsmasq/dnsmasq.h
+index 0d4dff0..62d4b6c 100644
+--- a/src/dnsmasq/dnsmasq.h
++++ b/src/dnsmasq/dnsmasq.h
+@@ -1671,6 +1671,7 @@ char *host_from_dns(struct in_addr addr);
+ /* lease.c */
+ #ifdef HAVE_DHCP
+ void lease_update_file(time_t now);
++int lease_update_with_commit(time_t now, int ack);
+ void lease_update_dns(int force);
+ void lease_init(time_t now);
+ struct dhcp_lease *lease4_allocate(struct in_addr addr);
+diff --git a/src/dnsmasq/ha_commit.inc b/src/dnsmasq/ha_commit.inc
+new file mode 100644
+index 0000000..7254b39
+--- /dev/null
++++ b/src/dnsmasq/ha_commit.inc
+@@ -0,0 +1,62 @@
++/* Experimental opt-in DHCPv4 commit barrier. Called on the DHCP thread. */
++#include <curl/curl.h>
++static size_t ha_discard(char *p, size_t n, size_t m, void *arg)
++{
++  (void)p; (void)arg; return n*m;
++}
++static int ha_commit(void)
++{
++  const char *url = getenv("HA_JOURNAL_URL");
++  if (!url) return 1;
++  const char *epoch = getenv("HA_EPOCH");
++  static unsigned long long seq;
++  if (!epoch || !*epoch || strlen(epoch)>20 || strspn(epoch,"0123456789")!=strlen(epoch)
++      || strncmp(url,"https://",8) || !daemon->lease_stream || file_dirty) return 0;
++  int fd = fileno(daemon->lease_stream);
++  struct stat st;
++  if (fstat(fd,&st) || st.st_size<0 || st.st_size>1048576) return 0;
++  size_t len=(size_t)st.st_size;
++  char *raw=calloc(len+1,1);
++  if (!raw) return 0;
++  if (pread(fd,raw,len,0)!=(ssize_t)len) {free(raw);return 0;}
++  char header[64];
++  snprintf(header,sizeof(header),"X-Epoch: %s",epoch);
++  struct curl_slist *headers=curl_slist_append(NULL,header);
++  snprintf(header,sizeof(header),"X-Sequence: %llu",++seq);
++  struct curl_slist *more=headers?curl_slist_append(headers,header):NULL;
++  if (!more) {curl_slist_free_all(headers);free(raw);return 0;}
++  headers=more;
++  CURL *h=curl_easy_init();
++  long status=0;
++  if (h) {
++#define HA_OPT(key,value) do { if (curl_easy_setopt(h,key,value)!=CURLE_OK) goto finish; } while(0)
++    HA_OPT(CURLOPT_URL,url);
++    HA_OPT(CURLOPT_PROXY,"");
++    HA_OPT(CURLOPT_CAINFO,"/etc/ftl-ha/ca.pem");
++    HA_OPT(CURLOPT_SSLCERT,"/etc/ftl-ha/client.pem");
++    HA_OPT(CURLOPT_SSLKEY,"/etc/ftl-ha/client.pem");
++    HA_OPT(CURLOPT_HTTPHEADER,headers);
++    HA_OPT(CURLOPT_POSTFIELDSIZE,(long)len);
++    HA_OPT(CURLOPT_POSTFIELDS,raw);
++    HA_OPT(CURLOPT_WRITEFUNCTION,ha_discard);
++    HA_OPT(CURLOPT_NOSIGNAL,1L);
++    HA_OPT(CURLOPT_TIMEOUT_MS,800L);
++    HA_OPT(CURLOPT_CONNECTTIMEOUT_MS,400L);
++    if (curl_easy_perform(h)==CURLE_OK)
++      curl_easy_getinfo(h,CURLINFO_RESPONSE_CODE,&status);
++finish:
++    curl_easy_cleanup(h);
++#undef HA_OPT
++  }
++  curl_slist_free_all(headers);
++  free(raw);
++  if (status!=204) my_syslog(MS_DHCP|LOG_WARNING,"HA journal not confirmed (HTTP %ld)",status);
++  return status==204;
++}
++int lease_update_with_commit(time_t now,int ack)
++{
++  int changed=file_dirty;
++  lease_update_file(now);
++  if (!changed && !ack) return 1;
++  return ha_commit();
++}
+diff --git a/src/dnsmasq/lease.c b/src/dnsmasq/lease.c
+index 6766151..2315cbe 100644
+--- a/src/dnsmasq/lease.c
++++ b/src/dnsmasq/lease.c
+@@ -19,6 +19,7 @@
+ 
+ static struct dhcp_lease *leases = NULL, *old_leases = NULL;
+ static int dns_dirty, file_dirty, leases_left;
++#include "ha_commit.inc"
+ 
+ static int read_leases(time_t now, FILE *leasestream)
+ {
