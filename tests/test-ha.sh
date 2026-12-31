@@ -3162,6 +3162,48 @@ assert_contains "the uninstaller removes it"     "$_inst" "/usr/local/bin/pihole
 assert_contains "the docker image ships it"      "$(cat "$SCRIPT_DIR/../docker/Dockerfile")" "COPY pihole-ha-cluster-key"
 assert_contains "the CLI exposes it"             "$(cat "$SCRIPT_DIR/../pihole-ha-cli")" "cluster-key|key)"
 
+# It runs as root under sudo, but the ssh keys and known_hosts that reach the
+# peers are the sudo user's. Root's ssh has none, so peers with password login
+# off refused every copy. Run the shipped wrapper with stub sudo/ssh.
+_ssh_as_probe() {   # $1 = SUDO_USER (may be empty)
+    ( SUDO_USER="$1"; SSH_AUTH_SOCK=/run/agent.sock
+      sudo() { echo "sudo $*"; }
+      ssh()  { echo "ssh-as-$(id -un) $*"; }
+      eval "$(sed -n '/^SSH_AS=/,/^}/p' "$KEY_SRC")"
+      _ssh -o ConnectTimeout=10 pi@10.0.0.2 true )
+}
+assert_contains "ssh runs as the user who ran sudo" "$(_ssh_as_probe alice)" "sudo -u alice env SSH_AUTH_SOCK=/run/agent.sock ssh -o ConnectTimeout=10 pi@10.0.0.2"
+assert_not_contains "ssh is not run as root under sudo" "$(_ssh_as_probe alice)" "ssh-as-"
+assert_contains "plain root (no sudo) runs ssh directly" "$(_ssh_as_probe "")" "ssh-as-$(id -un) -o ConnectTimeout=10"
+assert_contains "sudo from a root shell runs ssh directly" "$(_ssh_as_probe root)" "ssh-as-$(id -un) -o ConnectTimeout=10"
+_keysrc_code="$(grep -vE '^[[:space:]]*#' "$KEY_SRC")"
+assert_not_contains "every peer connection goes through the wrapper" "$_keysrc_code" "\$(ssh "
+assert_not_contains "every peer connection goes through the wrapper (if)" "$_keysrc_code" "! ssh "
+
+# ============================================================
+echo
+echo "=== pihole-ha logs shows every pihole-ha program ==="
+# It followed only the daemon and dashboard units, so sync and sync-pull (their
+# own timers) never showed. Run the shipped cmd_logs against a fake install of
+# what install.sh installs, and check every tag the code logs under is followed.
+_lg="$(mktemp -d)"
+for _s in $(sed -n 's/^for script in \(.*\); do$/\1/p' "$SCRIPT_DIR/../install.sh") pihole-ha-oui-update; do
+    : > "$_lg/$_s"; chmod 755 "$_lg/$_s"
+done
+_logs_args="$( _have_systemd() { return 0; }
+    journalctl() { echo "$*"; }
+    eval "$(sed -n '/^cmd_logs()/,/^}/p' "$SCRIPT_DIR/../pihole-ha-cli" | sed "s#/usr/local/bin/#$_lg/#")"
+    cmd_logs -f )"
+_alltags="$(cd "$SCRIPT_DIR/.." && { grep -ohE 'logger -t [a-z][a-z0-9_-]*' -- * | awk '{print $3}'
+                                     grep -ohE '^PIHOLE_HA_LOG_TAG="[a-z-]+"' -- * | cut -d'"' -f2
+                                     sed -n 's/^PIHOLE_HA_LOG_TAG="\${PIHOLE_HA_LOG_TAG:-\(.*\)}"/\1/p' pihole-ha-platform; } | sort -u)"
+assert_contains "the tag list is not empty" "$_alltags" "pihole-ha-sync-pull"
+for _t in $_alltags; do
+    assert_contains "logs follows tag $_t" " $_logs_args " " -t $_t "
+done
+assert_contains "logs -f follows" "$_logs_args" " -f"
+rm -rf "$_lg"
+
 # ============================================================
 echo
 echo "=== Updates follow the repo that was installed ==="
