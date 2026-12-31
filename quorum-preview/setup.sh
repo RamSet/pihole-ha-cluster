@@ -121,6 +121,9 @@ AmbientCapabilities=CAP_NET_RAW CAP_NET_BIND_SERVICE CAP_NET_ADMIN CAP_SYS_NICE
 CapabilityBoundingSet=CAP_NET_RAW CAP_NET_BIND_SERVICE CAP_NET_ADMIN CAP_SYS_NICE
 NoNewPrivileges=yes
 EOF
+# systemd reloads this unit often on standby. Keep credentials in the
+# protected EnvironmentFiles, and override umask 077 only for the unit.
+chmod 0644 "$svc/pha-ftl.service"
 for job in owner monitor;do
 cat >$svc/pha-$job.service <<EOF
 [Unit]
