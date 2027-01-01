@@ -24,7 +24,7 @@ cmake --build ftl/build -j3
 install -m755 ftl/build/pihole-FTL payload/FTL-tls
 cp etcd/{etcd,etcdctl} payload/
 cp core/advanced/Templates/gravity.db.sql "$src/downloads/web.tgz" payload/
-cp "$src"/{ha.js,ha-api.lp,ha.lp,owner.py,monitor.py,coordinator.py,setup.sh,verify.sh,audit.sh} payload/
+cp "$src"/{ha.js,ha-api.lp,ha.lp,owner.py,monitor.py,display.py,witness_check.py,coordinator.py,setup.sh,verify.sh,audit.sh} payload/
 digest=$(sha256sum payload/FTL-tls | cut -d' ' -f1)
 sed "s/BUILD_DIGEST/$digest/" "$src/guard-tls" >payload/guard-tls
 bash payload/guard-tls v6.9.1 payload/FTL-tls

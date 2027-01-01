@@ -54,13 +54,13 @@ for r in roles:
  test "$(stat -c %a /etc)" = 755
  test ! -e /run/pihole-FTL.pid || test -e {base}/deployment
  if [ -e {base} ];then cat {base}/deployment;else
- for f in /etc/systemd/system/pha-quorum.service /etc/systemd/system/pha-owner.service;do test ! -e "$f";done
+ for f in /etc/systemd/system/pha-witness-check.service /etc/systemd/system/pha-quorum.service /etc/systemd/system/pha-owner.service;do test ! -e "$f";done
  test -z "$(ss -Hlnt 'sport = :2379 or sport = :2380')"
  """
  if r!='witness':
   check+='''for tool in jq curl dig arping nft;do command -v "$tool" >/dev/null;done
  nft list tables >/dev/null
- for f in /etc/pihole /etc/pihole-ha /etc/ftl-ha /var/www/html/admin /usr/local/bin/pihole-ha /etc/systemd/system/pha-ftl.service /etc/systemd/system/pha-monitor.service;do test ! -e "$f";done
+ for f in /etc/pihole /etc/pihole-ha /etc/ftl-ha /var/www/html/admin /usr/local/bin/pihole-ha /etc/systemd/system/pha-ftl.service /etc/systemd/system/pha-monitor.service /etc/systemd/system/pha-display.service;do test ! -e "$f";done
  if nft list table netdev pihole_ha >/dev/null 2>&1;then exit 1;fi
  if command -v pihole-FTL >/dev/null;then exit 1;fi
  test -z "$(ss -Hlunt 'sport = :67 or sport = :443 or sport = :53'|grep -v '127.0.0.' || true)"
@@ -90,7 +90,8 @@ def install():
   spec.update(role=r,interface=d['interface'],days=days,token=identity,**{k:cfg[k] for k in ('vip','domain','router','start','end','upstreams')})
   P('config.json').write_text(json.dumps(spec))
   files='config.json ca.crt peer.pem etcd etcdctl setup.sh audit.sh'
-  if r!='witness':files+=' FTL-tls guard-tls web.tgz ha.lp ha-api.lp ha.js password owner.py monitor.py verify.sh'
+  if r=='witness':files+=' witness_check.py'
+  if r!='witness':files+=' FTL-tls guard-tls web.tgz ha.lp ha-api.lp ha.js password owner.py monitor.py display.py verify.sh'
   with tempfile.TemporaryFile() as tmp:
    with tarfile.open(fileobj=tmp,mode='w') as t:
     for f in files.split():t.add(f)
@@ -146,7 +147,8 @@ v=json.dumps(dict(raw=Path('dhcp.leases').read_text(),slot=-1))
 subprocess.run(['./ctl','put','journal'],input=v.encode(),check=True)
 PY""")
  for r in roles[:2]:
-  remote(r,'cd '+base+';touch activated;systemctl enable --now pha-monitor pha-owner')
+  remote(r,'cd '+base+';touch activated;systemctl enable --now pha-monitor pha-owner pha-display')
+ remote('witness','systemctl enable --now pha-witness-check')
  import time
  for i in range(35):
   if any(remote(r,"ip -o -4 addr|grep -F ' "+cfg['vip']+"/32' || true") for r in roles[:2]):break

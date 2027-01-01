@@ -16,7 +16,7 @@ end
 
 -- Installed version, read server-side so the badge always shows it even if the
 -- async update-check can't reach the API (e.g. during an update/restart).
-local ha_version = "unknown"
+local ha_version = ""
 local vf = io.open("/usr/local/share/pihole-ha/VERSION", "r")
 if vf then
     local v = vf:read("*l"); vf:close()
@@ -771,7 +771,7 @@ local col_class = node_count == 2 and "col-lg-6 col-md-6" or "col-lg-4 col-md-4"
 
 <!-- Version / update indicator (populated by ha.js from /api/version) -->
 <div id="ha-version" style="text-align:center;color:#999;font-size:12px;margin:10px 0 4px">
-    Pi-hole HA <span id="ha-version-local">v<?=ha_version?></span><span id="ha-version-update"></span>
+    Pi-hole HA <span id="ha-version-local"><?=ha_version ~= "" and "v" .. esc(ha_version) or "version unavailable"?></span><span id="ha-version-update"></span>
 </div>
 
 <div id="ha-config" style="display:none"

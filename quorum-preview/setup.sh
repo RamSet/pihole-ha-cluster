@@ -34,7 +34,29 @@ RestartSec=3
 WantedBy=multi-user.target
 EOF
 systemctl daemon-reload
-if [[ $r == witness ]];then bash audit.sh;exit;fi
+if [[ $r == witness ]];then
+ cat >"$svc/pha-witness-check.service" <<'UNIT'
+[Unit]
+Description=Independent Pi-hole HA ownership check
+After=pha-quorum.service
+[Service]
+WorkingDirectory=/var/lib/pihole-ha
+ExecStart=/usr/bin/python3 -I /var/lib/pihole-ha/witness_check.py
+Restart=always
+RestartSec=5
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+CapabilityBoundingSet=
+[Install]
+WantedBy=multi-user.target
+UNIT
+ chmod 0644 "$svc/pha-witness-check.service"
+ systemctl daemon-reload
+ bash audit.sh
+ exit
+fi
 export DEBIAN_FRONTEND=noninteractive
 for tool in jq curl dig arping nft; do command -v "$tool" >/dev/null; done
 test -z "$(dpkg --audit)"
@@ -67,6 +89,7 @@ install -g pihole -m640 agent.crt /etc/ftl-ha/ca.pem
 install -g pihole -m640 client.pem web.pem /etc/ftl-ha/
 cp client.crt agent-trust.pem
 echo quorum-1.0.0-rc.1 >/usr/local/share/pihole-ha/VERSION
+chmod 0644 /usr/local/share/pihole-ha/VERSION
 printf 'HA_NODES=%s,%s\nVIP=%s\nVIP_ENABLED=true\nDHCP_HA=true\n' "$(field primary)" "$(field secondary)" "$vip" >/etc/pihole-ha/nodes.conf
 chgrp pihole /etc/pihole-ha/nodes.conf
 chmod 640 /etc/pihole-ha/nodes.conf
@@ -124,7 +147,7 @@ EOF
 # systemd reloads this unit often on standby. Keep credentials in the
 # protected EnvironmentFiles, and override umask 077 only for the unit.
 chmod 0644 "$svc/pha-ftl.service"
-for job in owner monitor;do
+for job in owner monitor display;do
 cat >$svc/pha-$job.service <<EOF
 [Unit]
 After=pha-quorum.service
@@ -137,6 +160,7 @@ RestartSec=2
 [Install]
 WantedBy=multi-user.target
 EOF
+chmod 0644 "$svc/pha-$job.service"
 done
 cat >/usr/local/bin/pihole-ha <<'EOF'
 #!/bin/bash
