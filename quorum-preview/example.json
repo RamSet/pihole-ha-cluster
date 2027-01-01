@@ -18,6 +18,7 @@
     "ssh": "voter"
   },
   "network": "192.0.2.0/24",
+  "service_hostname": "dns-01",
   "vip": "192.0.2.53",
   "router": "192.0.2.1",
   "start": "192.0.2.100",

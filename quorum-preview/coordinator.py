@@ -28,6 +28,49 @@ require(len(set(addresses))==5 and lo<=hi and all(x in net and x not in (net.net
 require(re.fullmatch(r'[a-zA-Z0-9][a-zA-Z0-9.-]{0,200}',cfg['domain']),'Invalid DNS domain')
 for v in cfg['upstreams']:ip(v);require(ip(v) not in addresses[:2]+[addresses[3]],'Recursive DNS')
 require(cfg['upstreams'],'Missing upstream')
+def dns_records():
+ labels=[cfg.get('service_hostname','dns-01'),cfg['primary']['hostname'],cfg['secondary']['hostname']]
+ domain=cfg['domain'].lower()
+ for label in labels+domain.split('.'):
+  require(isinstance(label,str) and re.fullmatch('[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?',label),'Use short DNS labels without dots or underscores')
+ require(len({s.lower() for s in labels+[cfg['witness']['hostname']]})==4,'Service and member names must differ')
+ records=[]
+ for addr,label in zip([cfg['vip'],cfg['primary']['ip'],cfg['secondary']['ip']],labels):
+  short=label.lower()
+  fqdn=short+'.'+domain
+  require(len(fqdn)<=253 and fqdn not in ('pi.hole','localhost.localdomain') and short!='localhost' and not short.isdigit(),'Invalid or reserved DNS name')
+  records.append(f'{addr} {fqdn} {short}')
+ return records
+
+def merge_hosts(settings,records):
+ dns=settings.get('dns',{})
+ names={s for row in records for s in row.split()[1:]}
+ ips={row.split()[0] for row in records}
+ lines=[]
+ for row in dns.get('hosts',[]):
+  parts=row.partition('#')[0].lower().split()
+  if ' '.join(parts) in records:continue
+  require(not parts or (parts[0] not in ips and names.isdisjoint(parts[1:])),'Resolve overlapping dns.hosts entry in seed')
+  lines.append(row)
+ for row in dns.get('cnameRecords',[]):
+  require(row.split(',')[0].strip().lower().rstrip('.') not in names,'Conflicting CNAME in seed')
+ for row in settings.get('dhcp',{}).get('hosts',[]):
+  require((ips|names).isdisjoint(s.strip().lower().rstrip('.') for s in row.split(',')),'Conflicting DHCP reservation in seed')
+ return lines+records
+
+if action=='init' and sys.stdin.isatty():
+ require(not (P(inv).parent/cfg['snapshot']).exists(),'Seed already exists')
+ def ask(prompt,default):
+  return input(f'{prompt} [{default}]: ').strip() or default
+ cfg['service_hostname']=ask('Virtual service hostname (floating IP)',cfg.get('service_hostname','dns-01'))
+ for role in roles[:2]:
+  cfg[role]['hostname']=ask(role.title()+' server hostname (hostname -s)',cfg[role]['hostname'])
+ dns_records()
+ with tempfile.NamedTemporaryFile(mode='w',dir=P(inv).parent,delete=False) as tmp:
+  json.dump(cfg,tmp,indent=2)
+  tmp.write('\n')
+ os.replace(tmp.name,inv)
+records=dns_records()
 base='/var/lib/pihole-ha'
 ack=cfg.pop('activation',None)
 identity=hashlib.sha256(json.dumps(cfg,sort_keys=True).encode()).hexdigest()
@@ -88,6 +131,7 @@ def install():
   cmd('openssl','x509','-req','-CA','ca.crt','-CAkey','ca.key','-days',str(days),'-extfile','ext','-out','peer.pem',input=csr,stderr=sp.DEVNULL)
   spec={k:cfg[k]['ip'] for k in roles}
   spec.update(role=r,interface=d['interface'],days=days,token=identity,**{k:cfg[k] for k in ('vip','domain','router','start','end','upstreams')})
+  if r!='witness':spec.update(records=records,hosts=hosts)
   P('config.json').write_text(json.dumps(spec))
   files='config.json ca.crt peer.pem etcd etcdctl setup.sh audit.sh'
   if r=='witness':files+=' witness_check.py'
@@ -118,8 +162,11 @@ if action=='stage':
   require(db.execute('pragma quick_check').fetchone()==('ok',),'Gravity integrity failure')
   db.execute('select count(*) from gravity')
  settings=tomllib.loads((source/'pihole.toml').read_text())
+ hosts=merge_hosts(settings,records)
+ for r in roles[:2]:
+  merge_hosts({'dns':{'hosts':remote(r,'cat /etc/hosts').decode().splitlines()}},records)
  for line in settings.get('misc',{}).get('dnsmasq_lines',[]):
-  require(not re.search(r'(dhcp-option|dhcp-range|conf-dir|conf-file)',line,re.I),'Review conflicting custom DHCP or include directive in snapshot')
+  require(not re.search(r'(dhcp-option|dhcp-range|host-record|ptr-record|addn-hosts|conf-dir|conf-file)',line,re.I),'Review conflicting custom DHCP or include directive in snapshot')
  require(not settings.get('dhcp',{}).get('ipv6',False),'DHCPv6 not supported')
  require(not (source/'gravity.db-wal').exists(),'Use a consistent SQLite backup')
  install()

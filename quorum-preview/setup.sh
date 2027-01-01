@@ -71,7 +71,10 @@ install -d -m755 /usr/local/share/pihole-ha /etc/dnsmasq.d
 install -m640 -o pihole -g pihole gravity.db pihole.toml dhcp.leases /etc/pihole/
 python3 - <<'PY'
 import tomllib,json,subprocess
-vip=json.load(open('config.json'))['vip']
+spec=json.load(open('config.json'))
+vip=spec['vip']
+for key,value in [('dns.hosts',json.dumps(spec['hosts'])),('dns.piholePTR','NONE')]:
+ subprocess.run(['/usr/local/bin/pihole-FTL','--config',key,value],cwd='/',check=True,stdout=subprocess.DEVNULL)
 lines=tomllib.load(open('pihole.toml','rb')).get('misc',{}).get('dnsmasq_lines',[])
 lines.append('dhcp-option=option:dns-server,'+vip)
 subprocess.run(['/usr/local/bin/pihole-FTL','--config','misc.dnsmasq_lines',json.dumps(lines)],cwd='/',check=True,stdout=subprocess.DEVNULL)

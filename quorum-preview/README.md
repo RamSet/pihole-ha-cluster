@@ -21,13 +21,13 @@ Use an ordinary user on a clean Debian 13 amd64 builder. Allow a few GiB of free
 ```bash
 sudo apt-get update
 sudo apt-get install -y git curl ca-certificates build-essential cmake pkgconf patch xxd bzip2 python3 openssl libcurl4-openssl-dev nettle-dev libreadline-dev libidn2-dev libunistring-dev libgmp-dev libssl-dev libncurses-dev libzstd-dev zlib1g-dev
-git clone --branch quorum-1.0.0-rc.1 --depth 1 https://github.com/nokevah/pihole-ha-cluster.git
+git clone --branch preview/quorum --depth 1 https://github.com/nokevah/pihole-ha-cluster.git
 cd pihole-ha-cluster/quorum-preview
 bash build.sh
 sha256sum pihole-ha.run
 ```
 
-If using the release's standalone source archive, extract it and run `bash build.sh` inside `quorum-preview` instead of cloning. The build verifies all five downloads against [sources.sha256](sources.sha256), applies the [FTL journal patch](ftl/lease-commit.patch), compiles with TLS and packages the dashboard, quorum binaries and Core database schema. It generates the FTL digest guard and an embedded archive checksum. Output hashes may differ between builds. Verify the hash after transferring the installer over a trusted channel. The embedded checksum detects corruption and does not establish publisher identity.
+The naming prompts require the preview branch. Earlier release archives lack them. The build verifies all five downloads against [sources.sha256](sources.sha256), applies the [FTL journal patch](ftl/lease-commit.patch), compiles with TLS and packages the dashboard, quorum binaries and Core database schema. It generates the FTL digest guard and an embedded archive checksum. Output hashes may differ between builds. Verify the hash after transferring the installer over a trusted channel. The embedded checksum detects corruption and does not establish publisher identity.
 
 For an offline builder, run `bash fetch.sh` on a connected machine and copy the whole directory including `downloads/` to the builder. Use `bash build.sh --offline`. No private build service, GitHub token, prebuilt Pi-hole binary or local source checkout is required.
 
@@ -57,10 +57,16 @@ Replace **every** example address, hostname, SSH alias and interface in [example
 ## 3. Initialize and stage
 
 ```bash
-bash pihole-ha.run check inventory.json
 bash pihole-ha.run init inventory.json
+bash pihole-ha.run check inventory.json
 bash pihole-ha.run stage inventory.json
 ```
+
+In a terminal, `init` asks for the **virtual service hostname** (the client entry point), then the **primary** and **secondary server hostnames**. Press Enter to keep each default. It saves these short labels in the private inventory. For unattended installs, set `service_hostname` (default `dns-01`), `primary.hostname` and `secondary.hostname` and run `init` with stdin redirected from `/dev/null`. The installer checks existing OS names and leaves them unchanged.
+
+With the example inventory, `dns-01.home.arpa` follows the floating address, while `dns-a.home.arpa` and `dns-b.home.arpa` always identify individual machines. DHCP advertises the floating IPv4 address. Before staging, remove conflicting seed records and check both nodes’ `/etc/hosts` for loopback aliases. Use the fixed IP followed by the fully qualified name and short name. Review custom DNS directives manually.
+
+Both nodes receive identical local records. Setting `dns.piholePTR=NONE` disables automatic interface naming, so explicit records control reverse lookups. Add explicit names for any other interfaces that need PTR answers. Activation and `verify` check all three short and full names and their IPv4 PTR answers through the shared address over UDP and TCP. Repeat verification after each handover. These steps apply to fresh installations only. Keep existing deployments’ inventories unchanged.
 
 `check` verifies node identity and prerequisites. `init` creates a local seed directory once, containing an empty lease file, a one-hour lease policy and a database with one test denial, `blocked.ha.test`. It does not contact the nodes. **No public blocking lists are enabled by default.** Add any initial reservations or reviewed policy to the seed before staging. Keep the directory private.
 
